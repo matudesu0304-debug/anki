@@ -48,3 +48,17 @@ python generate_cards.py words.txt -f apkg    # english.apkg
 
 チャットで TSV を直接受け取りたい場合は、上の出力ルールに従って行だけを返す。
 TSV は Anki の「ファイル > 読み込み」(区切り=タブ)で直接インポートできる。
+
+## Anki へ自動インポート
+
+`import_to_anki.py` は、生成したカードを **AnkiConnect 経由で起動中の Anki に直接追加**する。
+ファイル書き出し不要。`--watch` で単語ファイルを監視し、追記分を自動取り込みもできる。
+
+- 前提: Anki デスクトップ版 + AnkiConnect アドオン(2055492159)を入れて起動。
+- 実行は **Anki が動いている PC 上**で（ローカル通信 `http://127.0.0.1:8765`）。
+- ノート種別・デッキは自動作成、重複は自動スキップ。
+
+```bash
+python import_to_anki.py words.txt            # 1回取り込み
+python import_to_anki.py words.txt --watch    # 監視して自動取り込み
+```

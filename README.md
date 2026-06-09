@@ -76,6 +76,40 @@ export ANTHROPIC_API_KEY=sk-ant-...
 | `--model` | 使用する Claude モデル | `claude-opus-4-8` |
 | `--batch-size` | 1回の API 呼び出しで処理する単語数 | `10` |
 
+## Anki へ自動インポート（AnkiConnect）
+
+ファイルに書き出さず、起動中の Anki に**直接カードを追加**できます。
+`import_to_anki.py` が AnkiConnect 経由でカードを送り込みます。
+
+> ⚠️ このスクリプトは **Anki(デスクトップ版)が動いている PC 上で実行**してください。
+> リモートのサーバや別の PC からは、あなたのローカル Anki には届きません。
+
+### 準備（初回のみ）
+
+1. Anki デスクトップ版をインストール。
+2. アドオン **AnkiConnect**（コード: `2055492159`）を追加して Anki を再起動。
+   - Anki の「ツール > アドオン > 新規追加」にコードを貼り付け。
+3. 取り込みのたびに **Anki を起動しておく**。
+
+### 使い方
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...
+
+# words.txt の単語を生成して Anki に1回取り込む
+python import_to_anki.py words.txt
+
+# デッキを指定（'::' で階層）
+python import_to_anki.py words.txt -d "英単語::配信"
+
+# ファイルを監視し、追記した単語を自動で取り込み続ける
+python import_to_anki.py words.txt --watch
+```
+
+`--watch` を起動したまま `words.txt` に単語を追記して保存すると、
+新しく増えた行だけが自動でカード化され Anki に入ります。
+ノート種別とデッキは無ければ自動で作成され、同じ単語の重複は自動でスキップされます。
+
 ### モデルとコストについて
 
 既定は最も高性能な `claude-opus-4-8`。大量処理でコストを抑えたいときは、

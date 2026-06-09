@@ -38,6 +38,38 @@ DEFAULT_MODEL = os.environ.get("ANKI_MODEL", "claude-opus-4-8")
 MODEL_ID = 1607392319
 DECK_ID = 2059400110
 
+# ノート種別の名前とフィールド/テンプレート(genanki と AnkiConnect で共有)。
+MODEL_NAME = "英単語 (コアイメージ式)"
+FIELD_NAMES = ["Word", "IPA", "CoreImage", "Meaning", "ExampleEn", "ExampleJa"]
+
+CARD_QFMT = """
+<div class="word">{{Word}}</div>
+<div class="ipa">{{IPA}}</div>
+"""
+
+CARD_AFMT = """
+{{FrontSide}}
+<hr id="answer">
+<div class="core">コアイメージ: {{CoreImage}}</div>
+<div class="meaning">{{Meaning}}</div>
+<div class="example">{{ExampleEn}}</div>
+<div class="example-ja">{{ExampleJa}}</div>
+"""
+
+CARD_CSS = """
+.card {
+  font-family: -apple-system, "Hiragino Sans", sans-serif;
+  font-size: 20px; text-align: center; color: #1a1a1a; background-color: #fafafa;
+}
+.word { font-size: 34px; font-weight: bold; margin-bottom: 6px; }
+.ipa { color: #888; font-size: 18px; }
+.core { color: #c0392b; font-size: 17px; margin-top: 10px; }
+.meaning { font-size: 24px; font-weight: bold; margin: 8px 0; }
+.example { margin-top: 14px; }
+.example-ja { color: #555; font-size: 18px; }
+hr#answer { margin: 16px 0; }
+"""
+
 
 # --- Claude が返すデータ構造 -------------------------------------------
 
@@ -190,45 +222,10 @@ def _build_card_model():
 
     return genanki.Model(
         MODEL_ID,
-        "英単語 (コアイメージ式)",
-        fields=[
-            {"name": "Word"},
-            {"name": "IPA"},
-            {"name": "CoreImage"},
-            {"name": "Meaning"},
-            {"name": "ExampleEn"},
-            {"name": "ExampleJa"},
-        ],
-        templates=[
-            {
-                "name": "英→日",
-                "qfmt": """
-<div class="word">{{Word}}</div>
-<div class="ipa">{{IPA}}</div>
-""",
-                "afmt": """
-{{FrontSide}}
-<hr id="answer">
-<div class="core">コアイメージ: {{CoreImage}}</div>
-<div class="meaning">{{Meaning}}</div>
-<div class="example">{{ExampleEn}}</div>
-<div class="example-ja">{{ExampleJa}}</div>
-""",
-            }
-        ],
-        css="""
-.card {
-  font-family: -apple-system, "Hiragino Sans", sans-serif;
-  font-size: 20px; text-align: center; color: #1a1a1a; background-color: #fafafa;
-}
-.word { font-size: 34px; font-weight: bold; margin-bottom: 6px; }
-.ipa { color: #888; font-size: 18px; }
-.core { color: #c0392b; font-size: 17px; margin-top: 10px; }
-.meaning { font-size: 24px; font-weight: bold; margin: 8px 0; }
-.example { margin-top: 14px; }
-.example-ja { color: #555; font-size: 18px; }
-hr#answer { margin: 16px 0; }
-""",
+        MODEL_NAME,
+        fields=[{"name": n} for n in FIELD_NAMES],
+        templates=[{"name": "英→日", "qfmt": CARD_QFMT, "afmt": CARD_AFMT}],
+        css=CARD_CSS,
     )
 
 
