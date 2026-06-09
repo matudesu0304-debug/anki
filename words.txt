@@ -1,0 +1,12 @@
+# 1行に1単語ずつ書いてください。
+# '#' で始まる行と空行は無視されます。
+abandon
+benefit
+crucial
+diligent
+eloquent
+inevitable
+nostalgia
+profound
+resilient
+versatile
