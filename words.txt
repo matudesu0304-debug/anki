@@ -1,12 +1,12 @@
-# 1行に1単語ずつ書いてください。
-# '#' で始まる行と空行は無視されます。
-abandon
-benefit
-crucial
-diligent
-eloquent
-inevitable
-nostalgia
-profound
-resilient
-versatile
+# 1行に1語/1フレーズ/1文。'#' 始まりと空行は無視されます。
+# 単語でもフレーズでも文の塊でもOK。
+get
+show up
+no cap
+lowkey
+deadass
+take it easy
+I'm cooked
+that's wild
+make sense
+hang out

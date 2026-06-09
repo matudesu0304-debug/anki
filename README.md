@@ -1,11 +1,29 @@
 # anki — 英単語カード自動生成ツール
 
-英単語のリストを渡すと、Claude API で **意味(日本語)・発音記号・例文・和訳・類義語**
-を生成し、Anki にインポートできる `.apkg` デッキを自動で作成します。
+英単語・フレーズのリストを渡すと、Claude API で
+**発音(IPA)・コアイメージ・意味・例文・和訳** を生成し、
+Anki に取り込める **タブ区切り(TSV)** または **`.apkg`** を自動で書き出します。
 
-- 学習対象: **英単語 → 日本語**
-- 取り込み方法: **`.apkg` ファイル生成**(genanki)— Anki を起動していなくても作れます
-- 生成方法: **Claude API**(構造化出力で安定したカードデータを取得)
+例文はあなたの学習文脈（SpongeBob / IShowSpeed のカジュアルな話し言葉、
+コアイメージ式、IELTS 6.0→7.0、カナダ→マレーシア移住）に寄せて生成されます。
+詳しい生成ルールは [`CLAUDE.md`](./CLAUDE.md) を参照してください。
+
+## カードのフィールド
+
+TSV のフィールド順（タブ区切り）:
+
+```
+単語 [TAB] 発音 [TAB] コアイメージ [TAB] 意味 [TAB] 例文 [TAB] 和訳
+```
+
+| フィールド | 内容 |
+|---|---|
+| 単語 | 見出し。単語でもフレーズでも文の塊でもOK |
+| 発音 | スラッシュ囲みのアメリカ英語 IPA（例: `/ɡɛt/`） |
+| コアイメージ | 語の根っこの感覚を日本語1行で |
+| 意味 | 日本語。複数は `/` 区切り |
+| 例文 | 口から出そうなカジュアルな英文 |
+| 和訳 | 例文の口語訳 |
 
 ## 必要なもの
 
@@ -21,63 +39,57 @@ export ANTHROPIC_API_KEY=sk-ant-...
 
 ## 使い方
 
-1. `words.txt` に覚えたい英単語を1行ずつ書きます（`#` 始まりの行と空行は無視されます）。
+1. `words.txt` に覚えたい英単語・フレーズを1行ずつ書きます（`#` 始まりと空行は無視）。
 
    ```text
-   abandon
-   benefit
-   crucial
+   get
+   show up
+   no cap
    ```
 
-2. 生成を実行します。
+2. 生成します。
 
    ```bash
-   python generate_cards.py words.txt -o english.apkg
+   # TSV を cards.tsv に書き出し（既定）
+   python generate_cards.py words.txt
+
+   # 標準出力に出してクリップボードへ
+   python generate_cards.py words.txt -o - | pbcopy
+
+   # .apkg として書き出し
+   python generate_cards.py words.txt --format apkg -o english.apkg
    ```
 
-3. できあがった `english.apkg` を Anki で開く（またはダブルクリック）するとインポートされます。
+3. Anki に取り込みます。
+   - **TSV**: Anki の「ファイル > 読み込み」で `cards.tsv` を選び、
+     フィールド区切りを **タブ**、フィールドの対応を上記の順に設定。
+   - **.apkg**: ファイルを開く（またはダブルクリック）でインポート。
 
 ### オプション
 
 | オプション | 説明 | 既定値 |
 |---|---|---|
-| `input`（位置引数） | 単語リストのファイル | `words.txt` |
-| `-o, --output` | 出力する `.apkg` ファイル名 | `english.apkg` |
-| `-n, --deck-name` | Anki に表示されるデッキ名 | `英単語` |
+| `input`（位置引数） | 単語/フレーズのファイル | `words.txt` |
+| `-o, --output` | 出力先。`-` で標準出力 | tsv:`cards.tsv` / apkg:`english.apkg` |
+| `-f, --format` | 出力形式 `tsv` / `apkg` | `tsv` |
+| `-n, --deck-name` | apkg のときのデッキ名 | `英単語` |
 | `--model` | 使用する Claude モデル | `claude-opus-4-8` |
 | `--batch-size` | 1回の API 呼び出しで処理する単語数 | `10` |
 
-例:
-
-```bash
-# 自分の単語帳から、デッキ名「TOEIC頻出」で生成
-python generate_cards.py my_words.txt -o toeic.apkg -n "TOEIC頻出"
-```
-
 ### モデルとコストについて
 
-既定では最も高性能な `claude-opus-4-8` を使います。大量の単語を処理してコストを
-抑えたい場合は、より安価なモデルに切り替えられます。
+既定は最も高性能な `claude-opus-4-8`。大量処理でコストを抑えたいときは、
+より安価なモデルに切り替えられます。
 
 ```bash
-# 環境変数で指定
 export ANKI_MODEL=claude-haiku-4-5
 python generate_cards.py words.txt
-
-# または引数で指定
+# または
 python generate_cards.py words.txt --model claude-haiku-4-5
 ```
 
-## カードの内容
-
-各カードは「英単語 → 日本語」の形式で、表裏は次のようになります。
-
-- **表(問題):** 英単語＋発音記号(IPA)
-- **裏(答え):** 品詞・日本語の意味・英語の例文・例文の和訳・類義語
-
 ## カスタマイズのヒント
 
-- カードのフィールドや見た目を変えたい場合は `generate_cards.py` の
-  `CARD_MODEL`（テンプレートと CSS）を編集してください。
-- 生成する情報を増やしたい場合（語源・反意語など）は、`Card` クラスに
-  フィールドを追加し、テンプレートと `build_deck` の `fields` を合わせて更新します。
+- 例文のトーンや学習文脈は `generate_cards.py` の `SYSTEM_PROMPT` で調整できます。
+- フィールドを増やしたい場合（語源・反意語など）は `Card` クラスにフィールドを追加し、
+  `cards_to_tsv` と `.apkg` 用テンプレートを合わせて更新します。

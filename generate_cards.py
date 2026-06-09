@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""英単語リストから Anki デッキ (.apkg) を自動生成するツール。
+"""英単語・フレーズのリストから Anki 取り込み用カードを自動生成するツール。
 
-英単語を1行ずつ書いたテキストファイルを渡すと、Claude API で
-意味(日本語)・発音記号・例文・和訳・類義語を生成し、genanki で
-インポート可能な .apkg ファイルを書き出します。
+英単語・フレーズ・短い文を1行ずつ書いたテキストファイルを渡すと、
+Claude API で 発音(IPA)・コアイメージ・意味・例文・和訳 を生成し、
+タブ区切り(TSV)または Anki の .apkg として書き出します。
+
+TSV のフィールド順:
+    単語 [TAB] 発音 [TAB] コアイメージ [TAB] 意味 [TAB] 例文 [TAB] 和訳
 
 使い方:
     export ANTHROPIC_API_KEY=sk-ant-...
-    python generate_cards.py words.txt -o english.apkg
+    python generate_cards.py words.txt              # cards.tsv を生成
+    python generate_cards.py words.txt -o - | pbcopy  # 標準出力へ
+    python generate_cards.py words.txt --format apkg # english.apkg を生成
 
-詳細は README.md を参照してください。
+詳細は README.md / CLAUDE.md を参照してください。
 """
 
 from __future__ import annotations
@@ -20,7 +25,6 @@ import sys
 from typing import List
 
 import anthropic
-import genanki
 from pydantic import BaseModel, Field
 
 
@@ -31,7 +35,6 @@ from pydantic import BaseModel, Field
 DEFAULT_MODEL = os.environ.get("ANKI_MODEL", "claude-opus-4-8")
 
 # genanki がカードの同一性を判断するための固定 ID。
-# 値を変えると別のノート種別/デッキとして扱われるため固定しておきます。
 MODEL_ID = 1607392319
 DECK_ID = 2059400110
 
@@ -39,15 +42,16 @@ DECK_ID = 2059400110
 # --- Claude が返すデータ構造 -------------------------------------------
 
 class Card(BaseModel):
-    """1単語分のカード情報。"""
+    """1語(またはフレーズ・文)分のカード情報。"""
 
-    word: str = Field(description="見出しの英単語(入力された語をそのまま)")
-    ipa: str = Field(description="発音記号 (IPA)。例: /əˈbændən/")
-    part_of_speech: str = Field(description="品詞を日本語で。例: 動詞, 名詞, 形容詞")
-    meaning: str = Field(description="日本語での意味。複数あれば「、」で区切る")
-    example_en: str = Field(description="その単語を使った自然な英語の例文")
-    example_ja: str = Field(description="例文の自然な日本語訳")
-    synonyms: List[str] = Field(description="類義語(英単語)を0〜3個。なければ空配列")
+    word: str = Field(description="見出し。入力された語/フレーズ/文をそのまま")
+    ipa: str = Field(description="発音記号。スラッシュ囲みのアメリカ英語 IPA。例: /ɡɛt/")
+    core_image: str = Field(description="語の根っこのイメージを日本語1行で")
+    meaning: str = Field(description="日本語の意味。複数あれば「/」で区切る")
+    example_en: str = Field(
+        description="その語の自然でカジュアルな英語例文。実際に口から出そうな日常会話"
+    )
+    example_ja: str = Field(description="例文の自然な日本語訳(口語)")
 
 
 class CardBatch(BaseModel):
@@ -56,71 +60,35 @@ class CardBatch(BaseModel):
     cards: List[Card]
 
 
-SYSTEM_PROMPT = (
-    "あなたは英語学習者向けの単語カードを作る専門家です。"
-    "与えられた英単語それぞれについて、日本人学習者にとって分かりやすいカードを作成します。"
-    "意味は簡潔で正確な日本語にし、例文はその単語の典型的な使い方を示す自然な英文にしてください。"
-    "発音記号は一般的なアメリカ英語の IPA 表記を用います。"
-    "入力された単語と同じ綴り・同じ順序で返してください。"
-)
+# 学習者の文脈をプロンプトに織り込み、例文・コアイメージをその世界観に寄せる。
+SYSTEM_PROMPT = """\
+あなたは英語学習者向けの単語カードを作る専門家です。
+与えられた英単語・フレーズ・短い文それぞれについて、日本人大学生の学習者向けに
+カードを作成します。
 
+学習者の文脈:
+- 日本人大学生。英語イマージョン中で、SpongeBob と IShowSpeed をメインに視聴している。
+- 単語を「コアイメージ(語の根っこの感覚)」で捉えるスタイルで学んでいる。
+- IELTS 6.0 → 7.0 が目標。
+- カナダ(カルガリー)からマレーシア(KL)へ移住予定。
 
-# --- Anki ノート種別の定義 ---------------------------------------------
+各フィールドの作り方:
+- 発音: スラッシュで囲んだアメリカ英語の IPA 表記(例: /ɡɛt/)。
+- コアイメージ: その語の根っこのイメージを日本語1行で。和訳の寄せ集めではなく、
+  なぜ複数の意味につながるのかが腑に落ちる「感覚」を書く。
+- 意味: 日本語。複数あれば「/」で区切る。
+- 例文: SpongeBob や IShowSpeed のような、実際に口から出そうなカジュアルで自然な英文。
+  教科書的な堅い文は避ける。大学・配信視聴・移住などの場面が自然なら活用してよい。
+- 和訳: 例文の自然な口語の日本語訳。
 
-CARD_MODEL = genanki.Model(
-    MODEL_ID,
-    "英単語 (自動生成)",
-    fields=[
-        {"name": "Word"},
-        {"name": "IPA"},
-        {"name": "PartOfSpeech"},
-        {"name": "Meaning"},
-        {"name": "ExampleEn"},
-        {"name": "ExampleJa"},
-        {"name": "Synonyms"},
-    ],
-    templates=[
-        {
-            "name": "英→日",
-            "qfmt": """
-<div class="word">{{Word}}</div>
-<div class="ipa">{{IPA}}</div>
-""",
-            "afmt": """
-{{FrontSide}}
-<hr id="answer">
-<div class="pos">{{PartOfSpeech}}</div>
-<div class="meaning">{{Meaning}}</div>
-<div class="example">{{ExampleEn}}</div>
-<div class="example-ja">{{ExampleJa}}</div>
-{{#Synonyms}}<div class="synonyms">類義語: {{Synonyms}}</div>{{/Synonyms}}
-""",
-        }
-    ],
-    css="""
-.card {
-  font-family: -apple-system, "Hiragino Sans", sans-serif;
-  font-size: 20px;
-  text-align: center;
-  color: #1a1a1a;
-  background-color: #fafafa;
-}
-.word { font-size: 34px; font-weight: bold; margin-bottom: 6px; }
-.ipa { color: #888; font-size: 18px; }
-.pos { color: #c0392b; font-size: 16px; margin-top: 10px; }
-.meaning { font-size: 24px; font-weight: bold; margin: 8px 0; }
-.example { margin-top: 14px; }
-.example-ja { color: #555; font-size: 18px; }
-.synonyms { color: #2980b9; font-size: 16px; margin-top: 12px; }
-hr#answer { margin: 16px 0; }
-""",
-)
+入力された語と同じ綴り・同じ順序で返してください。
+"""
 
 
 # --- 入力の読み込み -----------------------------------------------------
 
 def read_words(path: str) -> List[str]:
-    """単語リストを読み込む。空行と '#' で始まる行は無視。"""
+    """単語/フレーズのリストを読み込む。空行と '#' で始まる行は無視。"""
     words: List[str] = []
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -154,7 +122,7 @@ def generate_batch(
             {
                 "role": "user",
                 "content": (
-                    "次の英単語それぞれについて単語カードを作成してください。\n\n"
+                    "次の英単語・フレーズそれぞれについて単語カードを作成してください。\n\n"
                     f"{word_list}"
                 ),
             }
@@ -185,50 +153,132 @@ def generate_all(
     return cards
 
 
-# --- デッキの書き出し ---------------------------------------------------
+# --- TSV 出力 -----------------------------------------------------------
 
-def build_deck(deck_name: str, cards: List[Card]) -> genanki.Deck:
-    deck = genanki.Deck(DECK_ID, deck_name)
-    for card in cards:
-        note = genanki.Note(
-            model=CARD_MODEL,
-            fields=[
-                card.word,
-                card.ipa,
-                card.part_of_speech,
-                card.meaning,
-                card.example_en,
-                card.example_ja,
-                "、".join(card.synonyms),
-            ],
+def _clean(text: str) -> str:
+    """TSV のフィールドを壊さないようタブ・改行を空白に潰す。"""
+    return " ".join(text.replace("\t", " ").split())
+
+
+def cards_to_tsv(cards: List[Card]) -> str:
+    """カード一覧をタブ区切りテキストに変換する。
+
+    フィールド順: 単語 / 発音 / コアイメージ / 意味 / 例文 / 和訳
+    """
+    lines = []
+    for c in cards:
+        lines.append(
+            "\t".join(
+                _clean(x)
+                for x in (
+                    c.word,
+                    c.ipa,
+                    c.core_image,
+                    c.meaning,
+                    c.example_en,
+                    c.example_ja,
+                )
+            )
         )
-        deck.add_note(note)
-    return deck
+    return "\n".join(lines) + "\n"
+
+
+# --- .apkg 出力 ---------------------------------------------------------
+
+def _build_card_model():
+    import genanki
+
+    return genanki.Model(
+        MODEL_ID,
+        "英単語 (コアイメージ式)",
+        fields=[
+            {"name": "Word"},
+            {"name": "IPA"},
+            {"name": "CoreImage"},
+            {"name": "Meaning"},
+            {"name": "ExampleEn"},
+            {"name": "ExampleJa"},
+        ],
+        templates=[
+            {
+                "name": "英→日",
+                "qfmt": """
+<div class="word">{{Word}}</div>
+<div class="ipa">{{IPA}}</div>
+""",
+                "afmt": """
+{{FrontSide}}
+<hr id="answer">
+<div class="core">コアイメージ: {{CoreImage}}</div>
+<div class="meaning">{{Meaning}}</div>
+<div class="example">{{ExampleEn}}</div>
+<div class="example-ja">{{ExampleJa}}</div>
+""",
+            }
+        ],
+        css="""
+.card {
+  font-family: -apple-system, "Hiragino Sans", sans-serif;
+  font-size: 20px; text-align: center; color: #1a1a1a; background-color: #fafafa;
+}
+.word { font-size: 34px; font-weight: bold; margin-bottom: 6px; }
+.ipa { color: #888; font-size: 18px; }
+.core { color: #c0392b; font-size: 17px; margin-top: 10px; }
+.meaning { font-size: 24px; font-weight: bold; margin: 8px 0; }
+.example { margin-top: 14px; }
+.example-ja { color: #555; font-size: 18px; }
+hr#answer { margin: 16px 0; }
+""",
+    )
+
+
+def write_apkg(deck_name: str, cards: List[Card], output: str) -> None:
+    import genanki
+
+    model = _build_card_model()
+    deck = genanki.Deck(DECK_ID, deck_name)
+    for c in cards:
+        deck.add_note(
+            genanki.Note(
+                model=model,
+                fields=[
+                    c.word, c.ipa, c.core_image, c.meaning, c.example_en, c.example_ja
+                ],
+            )
+        )
+    genanki.Package(deck).write_to_file(output)
 
 
 # --- エントリポイント ---------------------------------------------------
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="英単語リストから Anki デッキ (.apkg) を生成します。"
+        description="英単語・フレーズのリストから Anki 取り込み用カードを生成します。"
     )
     parser.add_argument(
         "input",
         nargs="?",
         default="words.txt",
-        help="英単語を1行ずつ書いたテキストファイル (既定: words.txt)",
+        help="英単語/フレーズを1行ずつ書いたテキストファイル (既定: words.txt)",
     )
     parser.add_argument(
         "-o",
         "--output",
-        default="english.apkg",
-        help="出力する .apkg ファイル名 (既定: english.apkg)",
+        default=None,
+        help="出力先。'-' で標準出力 (既定: tsv は cards.tsv / apkg は english.apkg)",
+    )
+    parser.add_argument(
+        "-f",
+        "--format",
+        choices=["tsv", "apkg"],
+        default="tsv",
+        help="出力形式 (既定: tsv)。Anki は TSV を直接取り込めます",
     )
     parser.add_argument(
         "-n",
         "--deck-name",
         default="英単語",
-        help="Anki 内に表示されるデッキ名 (既定: 英単語)",
+        help="apkg のときのデッキ名 (既定: 英単語)",
     )
     parser.add_argument(
         "--model",
@@ -244,10 +294,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if not os.environ.get("ANTHROPIC_API_KEY"):
-        print(
-            "エラー: 環境変数 ANTHROPIC_API_KEY が設定されていません。",
-            file=sys.stderr,
-        )
+        print("エラー: 環境変数 ANTHROPIC_API_KEY が設定されていません。", file=sys.stderr)
         return 1
 
     try:
@@ -260,22 +307,35 @@ def main() -> int:
         print("エラー: 単語が1つも読み込めませんでした。", file=sys.stderr)
         return 1
 
-    print(f"{len(words)} 単語を読み込みました。モデル: {args.model}", file=sys.stderr)
+    print(f"{len(words)} 語を読み込みました。モデル: {args.model}", file=sys.stderr)
 
     client = anthropic.Anthropic()
     cards = generate_all(client, args.model, words, args.batch_size)
 
-    deck = build_deck(args.deck_name, cards)
-    genanki.Package(deck).write_to_file(args.output)
+    if args.format == "tsv":
+        tsv = cards_to_tsv(cards)
+        if args.output in (None, "cards.tsv"):
+            output = "cards.tsv"
+            with open(output, "w", encoding="utf-8") as f:
+                f.write(tsv)
+            print(f"完了: {len(cards)} 行を {output} に書き出しました。", file=sys.stderr)
+            print(
+                "Anki の「ファイル > 読み込み」でこの TSV を取り込めます"
+                "(フィールド区切り=タブ)。",
+                file=sys.stderr,
+            )
+        elif args.output == "-":
+            sys.stdout.write(tsv)
+        else:
+            with open(args.output, "w", encoding="utf-8") as f:
+                f.write(tsv)
+            print(f"完了: {len(cards)} 行を {args.output} に書き出しました。", file=sys.stderr)
+    else:  # apkg
+        output = args.output if args.output not in (None, "-") else "english.apkg"
+        write_apkg(args.deck_name, cards, output)
+        print(f"完了: {len(cards)} 枚のカードを {output} に書き出しました。", file=sys.stderr)
+        print("Anki でこのファイルを開くとインポートできます。", file=sys.stderr)
 
-    print(
-        f"完了: {len(cards)} 枚のカードを {args.output} に書き出しました。",
-        file=sys.stderr,
-    )
-    print(
-        "Anki でこのファイルを開く(またはダブルクリック)するとインポートできます。",
-        file=sys.stderr,
-    )
     return 0
 
 
